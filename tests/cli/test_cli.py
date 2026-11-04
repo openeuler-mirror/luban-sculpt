@@ -50,11 +50,14 @@ def test_cmd_probe_generic_cpu_prints_json(capsys: pytest.CaptureFixture[str]) -
 
 def test_cmd_probe_ascend_910b_via_main(capsys: pytest.CaptureFixture[str]) -> None:
     rc = main(["probe", "--profile", "ascend_910b"])
-    assert rc == 0
+    # 本机没有 NPU 时，通用代理不能满足 Ascend profile 的原生算子门禁。
+    assert rc == 1
     out = json.loads(capsys.readouterr().out)
     assert out["profile_id"] == "ascend_910b"
     assert out["vendor"] == "ascend"
-    assert out["probe_ok"] is True
+    assert out["probe_ok"] is False
+    assert "npu_fused_matmul_scale" in out["missing_ops"]
+    assert out["probe_ops"][0]["probe_kind"] == "generic_proxy"
     assert "ascend_w8a8" in out["profile_keys"]
     assert out["hw_decision"]["comm_backend"] == "hccl"
 

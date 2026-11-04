@@ -10,6 +10,7 @@ from typing import Any
 from luban_sculpt.backends.base import BackendRouter
 from luban_sculpt.compiler.recipe_compiler import compile_recipe
 from luban_sculpt.hae.engine import HardwareAwareEngine
+from luban_sculpt.hae.backend_compatibility import inspect_backend_compatibility
 from luban_sculpt.log import get_logger
 from luban_sculpt.pipeline.config import QuantStageConfig, build_stage_recipe
 from luban_sculpt.pipeline.context import PipelineContext, StageResult
@@ -57,6 +58,20 @@ class HAEStage(PipelineStage):
         ctx.hw = hw
         ctx.probe = probe
         ctx.profile = profile
+        ctx.output_dir.mkdir(parents=True, exist_ok=True)
+        (ctx.output_dir / "hal_vendor_probe.json").write_text(
+            json.dumps({
+                "profile_id": hw.profile_id,
+                "vendor": hw.vendor,
+                "probe_ok": probe.ok,
+                "degraded": probe.degraded,
+                "missing_ops": probe.missing_ops,
+                "messages": probe.messages,
+                "probe_ops": (probe.benchmark or {}).get("ops", []),
+                "note": "HAL operator probe only; this does not prove vendor quantization succeeded.",
+            }, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
         logger.info(
             "HAE done profile_id=%s vendor=%s probe_ok=%s missing_ops=%s schemes=%s",
             hw.profile_id,
@@ -132,6 +147,30 @@ class BackendComposeStage(PipelineStage):
             except (QuantCapabilityError, ValueError) as exc:
                 logger.error("stage[%d] gate failed name=%s: %s", idx, stage.name, exc)
                 raise
+            # Vendor toolchain validation is separate from HAL operator probing.
+            compat = inspect_backend_compatibility(
+                backend=plan.intent.backend,
+                scheme=plan.intent.abstract_scheme,
+                profile=ctx.profile,
+                backend_options=plan.intent.backend_options,
+            )
+            stage_out.mkdir(parents=True, exist_ok=True)
+            (stage_out / "backend_compatibility.json").write_text(
+                json.dumps(compat, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            logger.info(
+                "stage[%d] backend compatibility name=%s backend=%s status=%s "
+                "tool_available=%s model_support=%s required_hal_ops=%s",
+                idx, stage.name, plan.intent.backend, compat["status"],
+                compat.get("tool_available"), compat["model_support"],
+                compat["required_hal_ops"],
+            )
+            if not compat["ok"]:
+                raise QuantCapabilityError(
+                    f"Backend {plan.intent.backend} compatibility failed: "
+                    f"{compat.get('reason', compat['status'])}; "
+                    f"see {stage_out / 'backend_compatibility.json'}"
+                )
             logger.info("stage[%d] gate passed name=%s", idx, stage.name)
             logger.info("stage[%d] quantize → %s", idx, stage_out)
             try:
@@ -203,6 +242,8 @@ class BackendComposeStage(PipelineStage):
             "input_from": result.stage.input_from,
             "model_id": result.plan.intent.model_id,
             "output_dir": str(result.output_dir),
+            "backend_compatibility_report": "backend_compatibility.json",
+            "execution_report": "quant_execution.json" if (result.output_dir / "quant_execution.json").is_file() else None,
         }
         path = result.output_dir / "pipeline_stage.json"
         path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -210,6 +251,7 @@ class BackendComposeStage(PipelineStage):
     def _write_pipeline_manifest(self, ctx: PipelineContext) -> None:
         summary: dict[str, Any] = {
             "profile_id": ctx.hw.profile_id if ctx.hw else None,
+            "hal_probe_report": str(ctx.output_dir / "hal_vendor_probe.json"),
             "stages": [
                 {
                     "name": r.stage.name,
@@ -218,6 +260,11 @@ class BackendComposeStage(PipelineStage):
                     "output_dir": str(r.output_dir),
                     "export_format": r.plan.export_format.value,
                     "abstract_scheme": r.plan.intent.abstract_scheme,
+                    "backend_compatibility_report": str(r.output_dir / "backend_compatibility.json"),
+                    "execution_report": str(r.output_dir / "quant_execution.json")
+                    if (r.output_dir / "quant_execution.json").is_file() else None,
+                    "execution_status": json.loads((r.output_dir / "quant_execution.json").read_text(encoding="utf-8")).get("status")
+                    if (r.output_dir / "quant_execution.json").is_file() else "not_reported",
                 }
                 for r in ctx.stage_results
             ],

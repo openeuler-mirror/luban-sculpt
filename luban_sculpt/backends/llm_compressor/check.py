@@ -74,19 +74,26 @@ def register_luban_llm_compressor_modifiers() -> dict[str, Any]:
     lc_event_cls = state["Event"]
 
     class LubanHALCalibModifier(modifier_base):
-        """校准开始/结束时写入 HAL 选中的 kernel（挂到 state.metadata）。"""
+        """校准开始/结束时写入 HAL 选中的 kernel 与真实可用性（挂到 state.metadata）。"""
 
         calib_kernel: str = "generic_fake_quant"
         profile_name: str = "generic_cpu"
 
         def on_initialize(self, state: lc_state_cls, **kwargs) -> bool:
+            # 诚实标注：选中的算子是否在本机真实可用（复用探测阶段的进程级缓存）
+            from luban_sculpt.hal.ops import resolve_op
+
+            op = resolve_op(self.calib_kernel)
+            available = op is not None and op.available()
             meta = getattr(state, "metadata", None)
             if meta is not None:
                 meta["luban_hal_calib_kernel"] = self.calib_kernel
+                meta["luban_hal_calib_kernel_available"] = available
                 meta["luban_profile_id"] = self.profile_name
             logger.info(
-                "LubanHALCalibModifier init kernel=%s profile=%s",
+                "LubanHALCalibModifier init kernel=%s available=%s profile=%s",
                 self.calib_kernel,
+                available,
                 self.profile_name,
             )
             return True

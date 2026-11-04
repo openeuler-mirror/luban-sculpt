@@ -24,7 +24,7 @@
 - **身份**：`id` / `vendor` / `topology_default` / `match_keys`；Ascend 另加 `soc_key`（及可选 `display_name`）
 - **能力**：`capability`（`fp8_native`、带宽、峰值算力）— HAE detect 与 Hardware Gate 的 FP8 依据
 - **msModelSlim（Ascend）**：`msmodelslim.allowed_quant_types` 等
-- **探测**：`required_ops_probe`、非空时的 `stack_gates`
+- **探测**：`required_ops_probe`、`required_ops_native`（必须由 HAL 原生实现通过验证的算子子集）、非空时的 `stack_gates`
 - **HAL 默认**：`hw_defaults`
 - **编排**：`backends`、`schemes`（compress backend / export；infer 的 `infer_runtime` 或 `runtime` 会在 compile 时写入 Intent/manifest）
 - **compress 默认**：`backends.<name>.defaults`（如 `device_map` / `device`）；通用 recipe 可不写 `llm_compressor:` / `msmodelslim:` 块

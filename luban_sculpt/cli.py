@@ -16,6 +16,7 @@ from luban_sculpt.log import (
 )
 from luban_sculpt.backends.base import BackendRegistry
 from luban_sculpt.hae.engine import HardwareAwareEngine
+from luban_sculpt.hae.backend_compatibility import inspect_backend_compatibility
 from luban_sculpt.compiler.recipe_compiler import load_recipe_yaml
 from luban_sculpt.pipeline import QuantPipeline
 from luban_sculpt.pipeline.recipe_overrides import apply_recipe_cli_overrides
@@ -48,6 +49,14 @@ def _cmd_probe(args: argparse.Namespace) -> int:
             "backend": route.backend,
             "infer_runtime": route.infer_runtime,
         }
+        scheme_cfg = (profile.get("schemes") or {}).get(route.abstract_scheme) or {}
+        defaults = (scheme_cfg.get("compress") or {}).get("default_quant_type")
+        route_json["backend_compatibility"] = inspect_backend_compatibility(
+            backend=route.backend,
+            scheme=route.abstract_scheme,
+            profile=profile,
+            backend_options={"quant_type": defaults} if defaults else {},
+        )
     except Exception as exc:
         route_json = {"error": str(exc)}
     out = {
@@ -55,6 +64,11 @@ def _cmd_probe(args: argparse.Namespace) -> int:
         "vendor": hw.vendor,
         "probe_ok": probe.ok,
         "missing_ops": probe.missing_ops,
+        "probe_degraded": probe.degraded,
+        "probe_messages": probe.messages,
+        # 逐算子诚实探测明细：probe_kind=hal_op 才是真验证了厂商算子，
+        # generic_proxy 表示只跑了通用 matmul 代理（未验证厂商算子）。
+        "probe_ops": probe.benchmark.get("ops", []) if probe.benchmark else [],
         "hw_decision": hw.model_dump(mode="json"),
         "profile_keys": list(profile.get("schemes", {}).keys()),
         "suggest_compress_route": route_json,

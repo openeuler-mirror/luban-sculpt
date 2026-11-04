@@ -252,7 +252,21 @@ def test_e2e_dry_run_ascend_msmodelslim_recipes(
     precision: str,
     expected_scheme: str,
     expected_quant_type: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # 本测试验证 dry-run 后端路由，不验证真机原生算子；显式移除 profile 的 native 门禁。
+    from luban_sculpt.hae.engine import load_profile_template as real_load_profile_template
+
+    def _load_profile_for_dry_run(name: str) -> dict:
+        profile = real_load_profile_template(name)
+        profile.pop("required_ops_native", None)
+        return profile
+
+    monkeypatch.setattr(
+        "luban_sculpt.hae.engine.load_profile_template",
+        _load_profile_for_dry_run,
+    )
+
     recipe = materialize_recipe(
         QWEN25_EXAMPLE,
         tmp_path / f"qwen-{precision}.yaml",

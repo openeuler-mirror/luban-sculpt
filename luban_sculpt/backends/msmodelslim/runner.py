@@ -176,7 +176,7 @@ def run_msmodelslim_quant(
     *,
     dry_run: bool | None = None,
 ) -> dict[str, Any]:
-    """调用 ``msmodelslim quant``；CLI 缺失或 LUBAN_MSMODELSLIM_DRY_RUN 时只写 argv 元数据。
+    """调用 ``msmodelslim quant``；只有显式 LUBAN_MSMODELSLIM_DRY_RUN 才只写计划。
 
     校准经共享 ``CalibRunner``：写入 ``calib_report``，并物化 ``luban_calib.jsonl``。
     当前 msModelSlim V1 CLI 无 ``--calib_file``，校准由 lab_practice / ``--config_path`` 配置。
@@ -212,13 +212,17 @@ def run_msmodelslim_quant(
             "yes",
         )
 
-    if dry_run or not is_msmodelslim_available():
-        if not dry_run and not is_msmodelslim_available():
-            logger.warning(
-                "%s not in PATH; writing plan only. Install msModelSlim or set "
-                "LUBAN_MSMODELSLIM_DRY_RUN=1. See example/msmodelslim/",
-                msmodelslim_cli(),
-            )
+    if not dry_run and not is_msmodelslim_available():
+        meta.update(
+            status="failed", reason="msModelSlim CLI not installed; implicit dry-run disabled."
+        )
+        _write_execution_report(output_dir, meta)
+        raise MsModelSlimNotInstalledError(
+            f"{msmodelslim_cli()} not found; install msModelSlim or explicitly "
+            "set LUBAN_MSMODELSLIM_DRY_RUN=1 for plan-only mode"
+        )
+
+    if dry_run:
         logger.info(
             "msmodelslim dry-run quant_type=%s output=%s",
             meta.get("quant_type"),
@@ -231,22 +235,45 @@ def run_msmodelslim_quant(
             encoding="utf-8",
         )
         meta["status"] = "dry_run"
+        meta["reason"] = "Explicit dry-run: no vendor quantization executed."
+        _write_execution_report(output_dir, meta)
         return meta
 
     logger.info("Running: %s", " ".join(argv))
     stdout_path = output_dir / "msmodelslim_stdout.log"
     stderr_path = output_dir / "msmodelslim_stderr.log"
-    returncode = _run_streaming(argv, stdout_path=stdout_path, stderr_path=stderr_path)
+    try:
+        returncode = _run_streaming(argv, stdout_path=stdout_path, stderr_path=stderr_path)
+    except (OSError, RuntimeError) as exc:
+        meta.update(status="failed", reason=f"msModelSlim invocation failed: {exc}")
+        _write_execution_report(output_dir, meta)
+        raise
     meta["status"] = "ok" if returncode == 0 else "failed"
     meta["returncode"] = returncode
     meta["stdout_log"] = str(stdout_path)
     meta["stderr_log"] = str(stderr_path)
+    _write_execution_report(output_dir, meta)
     if returncode != 0:
         raise RuntimeError(
             f"msmodelslim quant failed (code {returncode}); "
             f"see {stderr_path}"
         )
     return meta
+
+
+def _write_execution_report(output_dir: Path, meta: dict[str, Any]) -> None:
+    """Separate real CLI status from HAL stub metadata and probe reports."""
+    import json
+
+    fields = ("status", "reason", "returncode", "cli", "ascend_soc", "quant_type", "stdout_log", "stderr_log")
+    report = {k: meta[k] for k in fields if k in meta}
+    report["model_artifact_verified"] = False
+    report["note"] = (
+        "Status ok means msModelSlim CLI exited 0; model load/inference was not verified."
+    )
+    (output_dir / "quant_execution.json").write_text(
+        json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
 
 
 def _run_streaming(
