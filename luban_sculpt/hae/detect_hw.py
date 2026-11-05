@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
 import subprocess
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
 
 
 def _run_cmd(args: list[str], timeout: float = 5.0) -> str | None:
@@ -61,7 +65,15 @@ def _detect_via_torch_npu() -> dict[str, Any] | None:
         import torch_npu  # noqa: F401
     except ImportError:
         return None
-    if not hasattr(torch, "npu") or not torch.npu.is_available():
+    except (RuntimeError, OSError) as exc:
+        # torch_npu 导入失败不代表 NPU 可用；记录后继续走 npu-smi/环境变量探测。
+        logger.warning("torch_npu hardware detection initialization failed: %s", exc)
+        return None
+    try:
+        if not hasattr(torch, "npu") or not torch.npu.is_available():
+            return None
+    except (RuntimeError, OSError) as exc:
+        logger.warning("torch_npu device availability check failed: %s", exc)
         return None
     name = "ascend"
     try:

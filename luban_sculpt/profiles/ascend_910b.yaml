@@ -18,6 +18,8 @@ msmodelslim:
   notes: vLLM-Ascend 已支持 W4A8/W8A8 等 msModelSlim 导出权重。
 required_ops_probe:
   - npu_fused_matmul_scale
+required_ops_native:
+  - npu_fused_matmul_scale
 hw_defaults:
   calib_fusion: cube_fused_matmul_scale
   fp8_encoding: ascend_block_bf16_path
@@ -27,6 +29,9 @@ hw_defaults:
 backends:
   msmodelslim:
     enabled: true
+    # msModelSlim executes its own quantization kernels; it does not call Luban HAL.
+    # Probe failures remain visible, but do not block this independent backend.
+    required_hal_ops: []
     defaults:
       device: npu
       trust_remote_code: true

@@ -96,3 +96,29 @@ def test_run_streaming_tees_logs(tmp_path, caplog) -> None:
     assert "hello-ms" in out.read_text(encoding="utf-8")
     assert "warn-ms" in err.read_text(encoding="utf-8")
     assert any("hello-ms" in r.message for r in caplog.records)
+
+
+def test_missing_cli_is_not_implicit_dry_run(tmp_path, monkeypatch) -> None:
+    import json
+    import pytest
+    from luban_sculpt.backends.msmodelslim import runner
+
+    monkeypatch.delenv("LUBAN_MSMODELSLIM_DRY_RUN", raising=False)
+    monkeypatch.setattr(runner, "is_msmodelslim_available", lambda: False)
+    with pytest.raises(runner.MsModelSlimNotInstalledError):
+        runner.run_msmodelslim_quant(_plan(), tmp_path, dry_run=False)
+    assert not (tmp_path / "msmodelslim_command.sh").exists()
+    report = json.loads((tmp_path / "quant_execution.json").read_text(encoding="utf-8"))
+    assert report["status"] == "failed"
+    assert report["model_artifact_verified"] is False
+
+
+def test_explicit_dryrun_writes_truthful_execution_report(tmp_path, monkeypatch) -> None:
+    import json
+    from luban_sculpt.backends.msmodelslim import runner
+
+    monkeypatch.setattr(runner, "is_msmodelslim_available", lambda: False)
+    meta = runner.run_msmodelslim_quant(_plan(), tmp_path, dry_run=True)
+    assert meta["status"] == "dry_run"
+    report = json.loads((tmp_path / "quant_execution.json").read_text(encoding="utf-8"))
+    assert report["status"] == "dry_run" and not report["model_artifact_verified"]

@@ -268,6 +268,16 @@ class HardwareAwareEngine:
 
         # --- stage 2: kernel probe ---
         ops = list(profile.get("required_ops_probe", []))
+        native_required_ops = set(profile.get("required_ops_native") or [])
+
+        # 原生能力要求必须同时出现在 probe 列表中，否则配置本身无法被验证。
+        undeclared_native_ops = native_required_ops.difference(ops)
+        for op in sorted(undeclared_native_ops):
+            missing.append(op)
+            messages.append(
+                f"probe op {op}: listed in required_ops_native but missing from required_ops_probe"
+            )
+
         if self.enable_real_probe:
             for op in ops:
                 thr = self.latency_thresholds.get(op)
@@ -278,10 +288,38 @@ class HardwareAwareEngine:
                     latency_threshold_ms=thr,
                     mse_threshold=self.mse_threshold,
                 )
+
+                if op in native_required_ops:
+                    native_verified = (
+                        result.get("probe_kind") == "hal_op" and bool(result.get("ok"))
+                    )
+                    result["native_required"] = True
+                    result["native_verified"] = native_verified
+                    if not native_verified:
+                        original_message = result.get("message", "probe result unavailable")
+                        if result.get("probe_kind") == "hal_op":
+                            result["message"] = (
+                                f"{original_message}; native implementation did not pass verification"
+                            )
+                        else:
+                            result["message"] = (
+                                f"probe op {op}: native implementation required; "
+                                f"got probe_kind={result.get('probe_kind', 'unknown')}, "
+                                f"impl={result.get('impl') or 'unknown'}; "
+                                f"measurement={original_message}"
+                            )
+                        result["ok"] = False
+
+                result.setdefault("native_required", op in native_required_ops)
+                result.setdefault(
+                    "native_verified",
+                    result.get("probe_kind") == "hal_op" and bool(result.get("ok")),
+                )
                 messages.append(result["message"])
                 benchmark["ops"].append(result)
                 if not result["ok"]:
-                    missing.append(op)
+                    if op not in missing:
+                        missing.append(op)
         else:
             fail_ops = {
                 x.strip()
@@ -292,13 +330,20 @@ class HardwareAwareEngine:
                 if op in fail_ops:
                     missing.append(op)
                     messages.append(f"probe op {op}: skipped-fail (real probe disabled)")
+                elif op in native_required_ops:
+                    missing.append(op)
+                    messages.append(
+                        f"probe op {op}: native implementation required but real probe is disabled"
+                    )
                 else:
                     messages.append(f"probe op {op}: ok (real probe disabled)")
 
         # --- stage 3: summarize + optional degrade ---
         hard_fail = len(missing) > 0
+        native_gate_failed = bool(native_required_ops.intersection(missing))
         degraded = False
-        if hard_fail and self.fallback_on_probe_failure:
+        # 普通探测失败可以按配置降级；required_ops_native 失败不能被代理路径掩盖。
+        if hard_fail and self.fallback_on_probe_failure and not native_gate_failed:
             degraded = True
             messages.append(
                 "probe degraded: fallback_on_probe_failure=True; "
@@ -374,7 +419,13 @@ class HardwareAwareEngine:
                 "comm_backend", "hccl" if vendor == "ascend" else "nccl"
             ),
             stack_snapshot=dict(self._identity.get("stack", {})),
-            probe_passed_ops=[m for m in probe.messages if "ok" in m and "fail" not in m],
+            probe_passed_ops=[
+                message
+                for message in probe.messages
+                if "ok" in message
+                and "fail" not in message
+                and not any(op in message for op in probe.missing_ops)
+            ],
             probe_failed_ops=probe.missing_ops,
         )
 

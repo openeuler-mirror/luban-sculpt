@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from importlib import import_module
 from importlib.metadata import entry_points
 from typing import Type
 
@@ -10,6 +11,15 @@ from luban_sculpt.contracts import BackendPlan, QuantizedArtifact
 from luban_sculpt.log import get_logger
 
 logger = get_logger(__name__)
+
+_BUILTIN_BACKENDS: dict[str, str] = {
+    "llm_compressor": "luban_sculpt.backends.llm_compressor.runner:LLMCompressorBackend",
+    "hygon": "luban_sculpt.backends.hygon.runner:HygonBackend",
+    "msmodelslim": "luban_sculpt.backends.msmodelslim.runner:MsModelSlimBackend",
+    "awq": "luban_sculpt.backends.awq.runner:AWQBackend",
+    "gptq": "luban_sculpt.backends.gptq.runner:GPTQBackend",
+    "custom": "luban_sculpt.backends.custom.runner:CustomCompressorBackend",
+}
 
 
 class QuantBackend(ABC):
@@ -50,14 +60,26 @@ class BackendRegistry:
         self._backends = _discover_backends()
 
     def get(self, name: str) -> QuantBackend:
-        if name not in self._backends:
-            msg = f"Unknown backend {name!r}; registered: {list(self._backends)}"
+        backend_cls = self._backends.get(name)
+        if backend_cls is None and name in _BUILTIN_BACKENDS:
+            spec = _BUILTIN_BACKENDS[name]
+            module_path, class_name = spec.split(":", 1)
+            try:
+                backend_cls = getattr(import_module(module_path), class_name)
+            except (ImportError, AttributeError) as exc:
+                raise RuntimeError(
+                    f"Cannot load built-in backend {name!r} ({spec}): {exc}"
+                ) from exc
+            self._backends[name] = backend_cls
+            logger.debug("registered built-in backend from source: %s", name)
+        if backend_cls is None:
+            msg = f"Unknown backend {name!r}; registered: {self.registered()}"
             logger.error(msg)
             raise KeyError(msg)
-        return self._backends[name]()
+        return backend_cls()
 
     def registered(self) -> list[str]:
-        return sorted(self._backends.keys())
+        return sorted(self._backends.keys() | _BUILTIN_BACKENDS.keys())
 
 
 class BackendRouter:

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable, List
 
 from luban_sculpt.contracts import BackendPlan
 from luban_sculpt.log import get_logger
@@ -12,8 +11,8 @@ from luban_sculpt.modifiers.registry import resolve_modifier_class
 
 logger = get_logger(__name__)
 
-BaseBuilder = Callable[[BackendPlan], list[Any]]
-RecipeFinalizer = Callable[[list[Any]], Any]
+BaseBuilder = Callable[[BackendPlan], List[Any]]
+RecipeFinalizer = Callable[[List[Any]], Any]
 
 
 def default_finalize_recipe(modifiers: list[Any]) -> Any:

@@ -45,14 +45,68 @@ def _resolve_scheme_cfg(
     return abstract_scheme, None
 
 
+def _validate_probe_for_backend(
+    intent: QuantIntent, profile: dict[str, Any], probe: ProbeResult
+) -> None:
+    """Enforce only HAL ops actually used by the selected quantization backend.
+
+    Profiles without an explicit ``required_hal_ops`` policy keep legacy strict
+    behaviour. A vendor-owned toolchain can declare an empty list, but stack
+    failures / unknown probe failures are never silently ignored.
+    """
+    cfg = (profile.get("backends") or {}).get(intent.backend) or {}
+    if "required_hal_ops" not in cfg:
+        if not probe.ok:
+            raise QuantCapabilityError(
+                f"Probe failed: {probe.missing_ops}. Set LUBAN_* env or fix stack."
+            )
+        return
+
+    required = set(cfg["required_hal_ops"] or [])
+    probed_ops = set(profile.get("required_ops_probe") or [])
+    missing = set(probe.missing_ops)
+    # Do not waive non-operator issues such as stack version / bad configuration.
+    unexpected = {
+        m for m in missing - probed_ops
+        if not (m.startswith("stack:") and not m.startswith(f"stack:{intent.abstract_scheme}:"))
+    }
+    if unexpected or (not probe.ok and not missing):
+        raise QuantCapabilityError(
+            f"Non-operator probe failure for backend {intent.backend}: "
+            f"{sorted(unexpected) or probe.messages}"
+        )
+
+    measured = {
+        item.get("op"): item
+        for item in (probe.benchmark or {}).get("ops", [])
+        if isinstance(item, dict)
+    }
+    unverified = sorted(
+        op for op in required
+        if not (
+            measured.get(op, {}).get("ok")
+            and measured.get(op, {}).get("probe_kind") == "hal_op"
+            and measured.get(op, {}).get("native_verified", True)
+        )
+    )
+    if unverified:
+        raise QuantCapabilityError(
+            f"Backend {intent.backend} requires native HAL ops not verified: {unverified}"
+        )
+    ignored = sorted(missing.intersection(probed_ops) - required)
+    if ignored:
+        logger.warning(
+            "backend=%s does not depend on HAL ops %s; probe failures are reported "
+            "but do not block vendor-owned quantization",
+            intent.backend, ignored,
+        )
+
+
 def validate_intent_profile(
     intent: QuantIntent, hw: HwDecision, profile: dict[str, Any], probe: ProbeResult
 ) -> None:
     """校验 Intent 与 profile/probe 是否匹配：probe、scheme、backend。"""
-    if not probe.ok:
-        msg = f"Probe failed: {probe.missing_ops}. Set LUBAN_* env or fix stack."
-        logger.error(msg)
-        raise QuantCapabilityError(msg)
+    _validate_probe_for_backend(intent, profile, probe)
 
     schemes_cfg = profile.get("schemes", {})
     resolved_name, scheme_cfg = _resolve_scheme_cfg(intent.abstract_scheme, schemes_cfg)
@@ -86,13 +140,18 @@ def validate_intent_profile(
             logger.error(msg)
             raise QuantCapabilityError(msg)
 
-    stack_gates = profile.get("stack_gates", {})
-    if intent.abstract_scheme in stack_gates and probe.missing_ops:
-        msg = (
-            f"Scheme {intent.abstract_scheme} blocked by stack gate: {probe.missing_ops}"
-        )
-        logger.error(msg)
-        raise QuantCapabilityError(msg)
+    # Operator probe failures must not be interpreted as stack gate failures.
+    stack_failures = [m for m in probe.missing_ops if m.startswith("stack:")]
+    if stack_failures:
+        # A stack gate is scoped to the selected scheme. Other schemes may still work.
+        relevant = [
+            m for m in stack_failures
+            if m.startswith(f"stack:{intent.abstract_scheme}:")
+        ]
+        if relevant:
+            raise QuantCapabilityError(
+                f"Scheme {intent.abstract_scheme} blocked by stack gate: {relevant}"
+            )
 
     # infer_runtime 由 compile 从 profile 注入；此处仅记录
     logger.info(
