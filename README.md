@@ -1,286 +1,73 @@
-# Luban Sculpt
+<div style="text-align: center;">
+    <H1>Luban-Sculpt：面向国产算力的大模型量化工具</H1>
+</div>
 
-**Luban Sculpt** 是一套面向国产化与多芯片场景的 **LLM 后训练量化命令行工具**：用 Recipe 描述「量化什么」，用 Profile 描述「在哪块硬件上跑」，一条 `luban-sculpt compress` 完成探测、编译、量化与 manifest 落盘，供 vLLM / vLLM-Ascend / vLLM-ROCm 等加载。
+Luban-Sculpt 是面向国产化、多芯片异构算力环境的大模型后训练量化工具，提供统一的量化配置、硬件感知调度、模型架构识别及多后端量化执行能力，致力于通过统一的配置与执行流程，降低大模型在不同硬件平台上的量化适配成本。
 
----
+项目结合硬件能力识别、模型架构适配和多后端量化执行能力，为开发者提供从量化策略配置、校准执行到模型导出与结果校验的一体化工作流程，帮助大模型更便捷地适配异构计算平台。
 
-## 特性
+## 简介
 
-- **一份 Recipe 走多芯片**：同一模型配方 + 不同 `--profile` / `--precision`，不必按 H20、910B 拆多个 YAML。
-- **模板化配置**：`extends: quant` 合并 `templates/quant.yaml`；模型、校准、精度在 `recipes/` 里覆盖即可。
-- **智能路由**：阶段上 `backend: auto` + `precision`，由 Profile 解析为具体 backend 与 `abstract_scheme`。
-- **多阶段流水线**：例如 FP8 预处理再 GPTQ，可用打包 recipe 或 `--pipeline-preset fp8_then_gptq`。
-- **无卡可联调**：设置 dry-run 环境变量后，本机无 GPU/NPU 也能跑通脚本与 manifest 生成。
+<div style="text-align: center;">
+  <img src="./docs/images/introduction.png" width="70%">
+</div>
 
----
+Luban-Sculpt 主要由量化配置、硬件感知引擎、模型架构适配、多后端执行和结果校验等模块组成，各模块可根据模型与硬件环境协同工作。
 
-## 安装
+- **统一量化配置**：采用 Recipe 与 Profile 分离的配置机制，分别描述模型量化策略、校准参数和硬件能力，实现量化任务的统一编排与复用。
+- **硬件感知适配**：通过硬件能力描述与量化方案匹配机制，为不同芯片平台选择适合的量化策略和执行后端。
+- **模型架构适配**：识别 Dense、MoE 等模型架构差异，按模型结构应用相应的量化策略和层级处理规则。
+- **多后端量化执行**：集成 llm-compressor、GPTQModel、msModelSlim、LMSlim 等量化工具链，支持按硬件环境和量化方案选用对应后端。
+- **量化方案与结果管理**：支持 FP8、INT8、INT4 等不同精度量化方案（具体可用性取决于后端及硬件），并提供量化结果导出、格式检查和信息报告能力。
 
-**要求：Python ≥ 3.10**
+## 入门
+
+### 环境准备
+
+建议使用 Python 3.10 及以上版本，并根据所使用的硬件平台安装对应的驱动、计算框架和量化后端依赖。
 
 ```bash
+git clone https://atomgit.com/openeuler/luban-sculpt.git
 cd luban-sculpt
-python3 -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-python -m pip install -U pip
 
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -e .
 ```
 
-可选：按能力安装 backend 依赖（体积较大，可按需注释 `requirements.txt` 或使用 extras）：
+> 不同量化后端可能需要额外安装依赖。执行量化任务前，请确认所选后端及硬件环境已经准备完毕
+
+### 快速开始
+
+以 NVIDIA H20 平台上的 Qwen 模型 FP8 量化为例：
 
 ```bash
-pip install -e ".[dev]"
-# pip install -e ".[llmcompressor]" / ".[gptqmodel]" / ".[vllm]"
-```
-
-| 组件 | 说明 |
-|------|------|
-| `requirements.txt` | 运行时 + pytest + 可选 backend 包名 |
-| `pyproject.toml` | 包元数据、extras、CLI 入口 `luban-sculpt` |
-
-验证安装：
-
-```bash
-luban-sculpt --help
-python -c "import luban_sculpt; print('ok')"
-```
-
-### 可选 Backend
-
-| 包 / Extra | 用途 |
-|------------|------|
-| `llmcompressor` | NVIDIA / compressed-tensors |
-| `gptqmodel` | GPTQ |
-| `msmodelslim` | Ascend（需 CANN / torch-npu） |
-| `lmslim` | 海光 DCU（厂商 wheel） |
-| `vllm` | 运行时校验（默认未装） |
-
-未安装对应工具时，`compress` 通常进入 **dry-run**（生成脚本与 `manifest.json`）。
-
-**Dry-run 环境变量：**
-
-```bash
-export LUBAN_LLM_COMPRESSOR_DRY_RUN=1
-export LUBAN_GPTQMODEL_DRY_RUN=1
-export LUBAN_MSMODELSLIM_DRY_RUN=1
-```
-
----
-
-## 快速使用
-
-```bash
-# 查看硬件与能力
-luban-sculpt probe --profile auto
+# 查看可用的量化后端
 luban-sculpt backends
-luban-sculpt model-arches
 
-# 同一份 Qwen recipe，换 profile / 精度
+# 执行量化；将模型路径替换为实际路径
 luban-sculpt compress \
   --profile nvidia_h20 \
   --recipe luban_sculpt/recipes/qwen2_5_7b.yaml \
   --precision fp8_dynamic \
-  --output ./out-h20
+  --model-dir /path/to/Qwen2.5-7B-Instruct \
+  --output ./output
 
-luban-sculpt compress \
-  --profile ascend_910b \
-  --recipe luban_sculpt/recipes/qwen2_5_7b.yaml \
-  --precision w8a8 \
-  --output ./out-910b
-
-# 本地 Llama 目录
-luban-sculpt compress \
-  --profile generic_cpu \
-  --recipe luban_sculpt/recipes/llama3.yaml \
-  --model-dir ./llama3 \
-  --output ./out
-
-# 校验与报告（指向阶段输出目录）
-luban-sculpt validate --model ./out/stage_0_llm_compressor
-luban-sculpt report --model ./out/stage_0_llm_compressor
+# 检查并查看量化产物
+luban-sculpt validate --model ./output/stage_0_llm_compressor/
+luban-sculpt report --model ./output/stage_0_llm_compressor/
 ```
 
-两阶段示例（打包 recipe）：
+其中，Profile 描述目标硬件能力，Recipe 描述量化策略与校准配置，Precision 用于指定本次量化采用的精度方案，例如 `fp8_dynamic`、`fp8_block`、`w8a8_int8` 等，其可选值受所选量化后端以及硬件能力的共同约束。用户可通过切换 Profile 和 Recipe，适配其他模型、量化方案和硬件平台。
 
-```bash
-luban-sculpt compress \
-  --profile generic_cpu \
-  --recipe luban_sculpt/recipes/llama3_fp8_then_gptq.yaml \
-  --output ./out-two-stage
-```
+> 示例命令依赖对应版本的 Recipe、量化后端及 GPU 环境。部分后端在缺少实际工具链时可能仅执行 dry-run，不代表已生成可用于推理的真实量化权重。
 
----
+更多设计与使用信息可参阅仓库中的 `docs/`、`example/`、`luban_sculpt/recipes/` 和 `luban_sculpt/profiles/` 目录。
 
-## 命令参考
+## 贡献
 
-### `compress` 常用参数
+欢迎社区开发者参与 Luban-Sculpt 的建设，包括功能开发、芯片与后端适配、模型支持、问题反馈和文档完善。您可以通过本仓库的 Issue 反馈问题或建议，并通过 Pull Request 贡献代码。
 
-| 参数 | 说明 |
-|------|------|
-| `--recipe` | Recipe YAML 路径（必填） |
-| `--output` | 输出根目录（必填） |
-| `--profile` | 硬件模板：`auto`、`nvidia_h20`、`ascend_910b`、`generic_cpu` 等 |
-| `--precision` | 覆盖首阶段精度，如 `fp8_block`、`w8a8`、`w4a16` |
-| `--model-id` / `--model-dir` | 覆盖 Hub ID 或本地权重目录 |
-| `--backend` / `--scheme` | 强制 backend 或 scheme（一般保持 recipe 默认 `auto`） |
-| `--calib-preset` | `standard` / `fast` / `stub` |
-| `--pipeline-preset` | 如 `fp8_then_gptq` 替换整条阶段链 |
-| `--ignore` | 逗号分隔，覆盖跳过层列表 |
-| `--skip-model-layout-check` | 跳过本地 HF 目录 layout 校验 |
+## 许可证
 
----
-
-## Recipe 与模板
-
-工具读取 YAML Recipe，经 `load_recipe_yaml` 合并模板后执行流水线。
-
-```
-templates/quant.yaml  ──extends: quant──►  recipes/*.yaml
-        │                                      │
-        └──────────── merge ───────────────────┘
-                              │
-                    luban-sculpt compress
-                              │
-                    manifest / pipeline_manifest.json
-```
-
-### 推荐写法
-
-```yaml
-extends: quant
-
-model:
-  path: org/model-name-Instruct
-  arch: qwen
-  layout: hub_id
-
-pipeline:
-  stages:
-    - backend: auto
-      precision: fp8_dynamic
-      compress:
-        modifiers:
-          - name: QuantizationPatch
-            mode: patch
-
-calib:
-  source: stub
-  max_samples: 128
-```
-
-- 精度写在 `pipeline.stages[].precision`，或用 CLI `--precision` 覆盖。
-- 设备、`trust_remote_code`、Ascend `quant_type` 等写在 **Profile**（`profiles/*.yaml`），不要堆在 Recipe 里。
-- 算法相关写在 **`compress:`**（modifiers、observer、GPTQ 参数等）。
-- 已废弃顶层 **`quant:`** 块，请勿使用。
-
-### 内置 Recipe（`luban_sculpt/recipes/`）
-
-| 文件 | 说明 |
-|------|------|
-| `llama3.yaml` | Llama 3；`fp8_dynamic` / `fp8_block` / `w4a16` |
-| `qwen2_5_7b.yaml` | Qwen2.5-7B；`fp8_dynamic` / `fp8_block` / `w8a8` |
-| `llama3_fp8_then_gptq.yaml` | 两阶段 FP8 → GPTQ W4 |
-| `moe_int4.yaml` | MoE 校准样本放大示例 |
-| `qwen_observer_smoke.yaml` | Observer 冒烟 |
-| `kimi-linear-48b.yaml` | Kimi Linear 48B；`fp8_dynamic` / `fp8_static`  `transformers_version: 4.57.1`|
-
-字段说明：[templates/README.md](luban_sculpt/templates/README.md)、[recipes/README.md](luban_sculpt/recipes/README.md)。
-
-### 校准 `calib`
-
-| `source` | 含义 |
-|----------|------|
-| `stub` | 内存短样本，适合 dry-run |
-| HF 数据集 id | 需 `datasets`，失败回退 stub |
-| 本地路径 | 如 `open-perfectblend`（见 `llama3.yaml`） |
-
----
-
-## 测试
-
-在仓库根目录 `luban-sculpt/`：
-
-```bash
-export LUBAN_LLM_COMPRESSOR_DRY_RUN=1
-export LUBAN_GPTQMODEL_DRY_RUN=1
-export LUBAN_MSMODELSLIM_DRY_RUN=1
-
-pytest tests/ example/cpu/test_cpu_dry_run.py
-pytest tests/e2e tests/pipeline/test_two_stage_recipe.py -q
-bash example/cpu/run_cpu_dry_run.sh
-```
-
-详见 [tests/README.md](tests/README.md)。
-
----
-
-## 工作原理（简图）
-
-| 模块 | 作用 |
-|------|------|
-| **HAE + Profile** | `precision` → `abstract_scheme` → backend |
-| **ModelArch** | `model.arch` → ignore、MoE 校准策略 |
-| **Compiler** | Recipe + Profile → 执行计划 |
-| **Pipeline** | 单阶段或多阶段串联各 backend |
-| **Backend** | llm_compressor / msmodelslim / gptq / lmslim … |
-| **HAL / Export** | 写 `manifest.json` |
-
-多阶段阶段字段示例见 `recipes/llama3_fp8_then_gptq.yaml`。单阶段输出通常在 `stage_0_<backend>/`。
-
----
-
-## 目录结构
-
-| 路径 | 说明 |
-|------|------|
-| `luban_sculpt/cli.py` | 命令行入口 |
-| `luban_sculpt/templates/` | Recipe 模板 |
-| `luban_sculpt/recipes/` | 示例 Recipe |
-| `luban_sculpt/profiles/` | 芯片 Profile |
-| `luban_sculpt/pipeline/` | 多阶段编排 |
-| `luban_sculpt/backends/` | 各量化后端 |
-| `luban_sculpt/compiler/` | Recipe 编译 |
-| `luban_sculpt/model/` | 模型架构策略 |
-| `luban_sculpt/calib/` | 校准数据加载 |
-| `tests/` | 单元测试与 dry-run e2e |
-| `example/` | 各芯片/后端示例脚本 |
-| `docs/` | 设计文档 |
-
----
-
-## 平台示例
-
-**Ascend（msModelSlim）**
-
-```bash
-export LUBAN_MSMODELSLIM_DRY_RUN=1
-luban-sculpt compress --profile ascend_910b \
-  --recipe luban_sculpt/recipes/qwen2_5_7b.yaml \
-  --precision w8a8 --output ./out
-```
-
-**海光 DCU（LMSlim）** — 见 [example/lmslim](example/lmslim/README.md)。
-
-**NVIDIA H20（llm-compressor）** — 见 [example/llm_compressor](example/llm_compressor/README.md)。
-
----
-
-## 更多文档
-
-- [docs/概要设计文档.md](docs/概要设计文档.md)
-- [docs/详细设计文档.md](docs/详细设计文档.md)
-- [docs/schedule_2026.md](docs/schedule_2026.md)
-
----
-
-## 打包（可选）
-
-```bash
-pip install build wheel
-python -m build
-# dist/luban_sculpt-*.whl
-```
-
-清理 Python 缓存：`./tools/clean_pycache.sh`
+本项目的开源许可信息以仓库发布的 `LICENSE` 文件为准。
