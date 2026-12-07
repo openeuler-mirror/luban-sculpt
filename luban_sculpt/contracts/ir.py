@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from luban_sculpt import __version__
+
 # Model arch types live in luban_sculpt.model (re-exported for convenience)
 from luban_sculpt.model.types import ModelArch, ModelArchSnapshot
 
@@ -148,7 +150,7 @@ class ArtifactManifest(BaseModel):
     export_format: ExportFormat
     model_arch: str | None = None
     model_arch_snapshot: dict[str, Any] = Field(default_factory=dict)
-    tool_version: str = "0.1.0"
+    tool_version: str = __version__
     producer: dict[str, Any] = Field(default_factory=lambda: {"name": "luban-sculpt"})
     repack_applied: list[str] = Field(default_factory=list)
     vllm_launch: dict[str, Any] = Field(default_factory=dict)
