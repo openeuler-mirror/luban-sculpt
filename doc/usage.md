@@ -64,6 +64,12 @@ luban-sculpt report --model ./output/stage_0_llm_compressor/
 
 更多设计与使用信息可参阅仓库中的 [设计与测试文档](../docs/)、[平台与后端示例](../example/)、[Recipe](../luban_sculpt/recipes/) 和 [Profile](../luban_sculpt/profiles/) 目录。
 
+### llm_compressor 的 Observer 配置
+
+使用 `llm_compressor` 后端时，通常可以省略 Observer 配置。程序优先使用 Recipe 中显式指定的值，其次使用当前安装的 `compressed-tensors` 预设。若预设中的静态量化项缺少 Observer，程序为权重补充 `memoryless_minmax`，为静态输入或输出激活补充 `minmax`。动态激活不自动添加 Observer。
+
+需要自定义时，在阶段的 `llm_compressor` 下使用 `weight_observer`、`input_observer`、`output_observer`，或使用 `observer` 字典（键为 `weights`、`input`、`output`）。程序会先忽略 `null`、空字符串和纯空白字符串。剩余的有效配置不能混用两种写法。例如，`observer: {weights: null, input: minmax}` 保留指定的输入 Observer，权重沿用预设或自动补全。若生成 dry-run 脚本时无法读取后端预设，脚本只保留显式配置。
+
 ## 贡献
 
 欢迎社区开发者参与 Luban-Sculpt 的建设，包括功能开发、芯片与后端适配、模型支持、问题反馈和文档完善。您可以通过本仓库的 Issue 反馈问题或建议，并通过 Pull Request 贡献代码。

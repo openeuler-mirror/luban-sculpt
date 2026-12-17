@@ -29,6 +29,11 @@ _OBSERVER_OPTIONAL_KEYS = (
 )
 
 
+def _is_blank_observer(value: Any) -> bool:
+    """只忽略 YAML 空值和空白字符串，保留其他值供后端校验。"""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _extract_observer_overrides(lc: dict[str, Any]) -> dict[str, Any]:
     """提取 llm-compressor QuantizationModifier 的 Observer 参数。
 
@@ -40,29 +45,71 @@ def _extract_observer_overrides(lc: dict[str, Any]) -> dict[str, Any]:
 
     2. weight_observer / input_observer / output_observer
     """
-    observer = lc.get("observer")
-
     individual = {
         key: lc[key]
         for key in _OBSERVER_OPTIONAL_KEYS
-        if lc.get(key) is not None
+        if not _is_blank_observer(lc.get(key))
     }
+    observer = lc.get("observer")
+    if _is_blank_observer(observer):
+        return individual
+    if not isinstance(observer, dict):
+        raise TypeError(
+            "`llm_compressor.observer` 必须是字典，例如："
+            "{'weights': 'luban_ema_absmax'}"
+        )
 
-    if observer is not None and individual:
+    # 先清理空值，再检查两种写法是否冲突。不要修改原始 Recipe。
+    names = {key: value for key, value in observer.items() if not _is_blank_observer(value)}
+    if not names:
+        return individual
+    if individual:
         raise ValueError(
             "不能同时配置 `observer` 字典和 "
             "`weight_observer/input_observer/output_observer`"
         )
 
-    if observer is not None:
-        if not isinstance(observer, dict):
-            raise TypeError(
-                "`llm_compressor.observer` 必须是字典，例如："
-                "{'weights': 'luban_ema_absmax'}"
-            )
-        return {"observer": dict(observer)}
+    return {"observer": names}
 
-    return individual
+
+def _get_preset(scheme: str) -> Any:
+    """仅在后端可用时读取当前版本的预设，避免 dry-run 强依赖量化包。"""
+    if not is_llm_compressor_available():
+        return None
+    try:
+        from compressed_tensors.quantization.quant_scheme import (
+            is_preset_scheme,
+            preset_name_to_scheme,
+        )
+    except ImportError:
+        return None
+    if not is_preset_scheme(scheme):
+        return None
+    return preset_name_to_scheme(scheme, targets=["Linear"])
+
+
+def resolve_observer_overrides(lc: dict[str, Any], scheme: str) -> dict[str, Any]:
+    """保留用户和预设已有的 Observer，只补齐静态量化缺失的 Observer。"""
+    overrides = _extract_observer_overrides(lc)
+    preset = _get_preset(scheme)
+    if preset is None:
+        return overrides
+
+    # 部分 compressed-tensors 版本允许静态 observer 为 None，
+    # 但 llmcompressor 在校准时会用该值查注册表。
+    for args, key, field, default in (
+        (preset.weights, "weights", "weight_observer", "memoryless_minmax"),
+        (preset.input_activations, "input", "input_observer", "minmax"),
+        (preset.output_activations, "output", "output_observer", "minmax"),
+    ):
+        if args is None or args.dynamic is not False or not _is_blank_observer(args.observer):
+            continue
+        target = overrides.get("observer", overrides)
+        name = key if "observer" in overrides else field
+        if name not in target:
+            target[name] = default
+            logger.info("scheme=%s using default %s=%s", scheme, field, default)
+    return overrides
 
 
 def build_base_modifiers(plan: BackendPlan) -> list[Any]:
@@ -95,7 +142,7 @@ def _build_base_modifiers_dry_run(
     spec: Any, targets: Any, ignore: list[str], lc: dict[str, Any]
 ) -> list[Any]:
     """``build_base_modifiers`` dry-run：可序列化 dict 链（与 instances 同 algorithm 分支）。"""
-    observer_overrides = _extract_observer_overrides(lc)
+    observer_overrides = resolve_observer_overrides(lc, spec.scheme)
     if spec.algorithm == "gptq":
         body: dict[str, Any] = {
             "targets": targets,
@@ -159,7 +206,7 @@ def _build_base_modifiers_instances(
     lc: dict[str, Any],
 ) -> list[Any]:
     """``build_base_modifiers`` 真实 oneshot：llmcompressor Modifier 实例链。"""
-    observer_overrides = _extract_observer_overrides(lc)
+    observer_overrides = resolve_observer_overrides(lc, spec.scheme)
     if spec.algorithm == "gptq":
         gptq_modifier = _import_gptq()
         kwargs: dict[str, Any] = {
