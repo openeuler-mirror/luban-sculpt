@@ -36,12 +36,27 @@ custom = "luban_sculpt.backends.custom.runner:CustomCompressorBackend"
 # Optional third-party modifiers: add under [project.entry-points."luban_sculpt.modifiers"]
 # my_mod = "my_pkg.modifiers:MyModifier"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["luban_sculpt*"]
 
+# 非 Python 资源：profile / recipe / 模板 / 校准数据集。
+# 注意 glob 由 setuptools 按 glob.glob 展开，** 不递归；目录需逐层列出。
+# calib/open-perfectblend 必须用 * 全量包含：datasets.load_from_disk() 除 arrow
+# 外还需要 dataset_info.json 与 state.json，漏掉会静默回退到 stub 校准。
 [tool.setuptools.package-data]
-luban_sculpt = ["profiles/*.yaml", "templates/*.yaml", "recipes/**/*.yaml"]
+luban_sculpt = [
+    "profiles/*.yaml",
+    "profiles/*.md",
+    "templates/*.yaml",
+    "templates/*.md",
+    "recipes/*.yaml",
+    "recipes/*/*.yaml",
+    "calib/open-perfectblend/*",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -59,3 +74,4 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["N802", "N803"]
+

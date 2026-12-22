@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from luban_sculpt import __version__
+from luban_sculpt._version import __version__
 
 # Model arch types live in luban_sculpt.model (re-exported for convenience)
 from luban_sculpt.model.types import ModelArch, ModelArchSnapshot

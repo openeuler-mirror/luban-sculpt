@@ -1,3 +1,7 @@
 """Luban Quants — hardware-aware domestic quantization toolkit."""
 
-__version__ = "1.0.2"
+
+from luban_sculpt._version import __version__
+
+__all__ = ["__version__"]
+

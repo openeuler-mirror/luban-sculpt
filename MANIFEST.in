@@ -1,0 +1,4 @@
+include LICENSE README.md
+recursive-include luban_sculpt *.yaml *.md *.json *.arrow
+global-exclude __pycache__ *.py[cod]
+
