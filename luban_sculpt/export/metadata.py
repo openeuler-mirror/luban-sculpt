@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from luban_sculpt import __version__
+from luban_sculpt._version import __version__
 from luban_sculpt.contracts import ArtifactManifest, BackendPlan, ExportFormat
 
 

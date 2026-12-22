@@ -1,0 +1,25 @@
+{
+  "profile_id": "nvidia_h20",
+  "vendor": "nvidia",
+  "probe_ok": true,
+  "degraded": false,
+  "missing_ops": [],
+  "messages": [
+    "probe op cuda_fp8_gemm: ok (device=cuda:0, p50=0.027ms, mse=2.664e-06)"
+  ],
+  "probe_ops": [
+    {
+      "op": "cuda_fp8_gemm",
+      "ok": true,
+      "latency_ms_p50": 0.026988796889781952,
+      "latency_ms_p99": 0.026988796889781952,
+      "mse": 2.664078920133761e-06,
+      "message": "probe op cuda_fp8_gemm: ok (device=cuda:0, p50=0.027ms, mse=2.664e-06)",
+      "probe_kind": "generic_proxy",
+      "impl": "torch_fp16_matmul_proxy",
+      "native_required": false,
+      "native_verified": false
+    }
+  ],
+  "note": "HAL operator probe only; this does not prove vendor quantization succeeded."
+}
